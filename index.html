@@ -211,6 +211,15 @@
   .toast.show{opacity:1;transform:translateX(-50%) translateY(-4px)}
   .hidden{display:none!important}
   .login-screen{position:fixed;inset:0;z-index:5000;background:linear-gradient(135deg,#002e6d,#001a40);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:20px}
+  /* Animación de carga */
+  .loading-screen{position:fixed;inset:0;z-index:6000;background:linear-gradient(135deg,#002e6d,#001a40);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px}
+  .loading-orbit .orbit-spin{transform-origin:100px 100px;animation:orbitspin 1.6s linear infinite}
+  @keyframes orbitspin{to{transform:rotate(360deg)}}
+  .loading-text{color:#fff;font-size:17px;font-weight:700;letter-spacing:.4px;margin-top:4px}
+  .loading-sub{color:#aecbe8;font-size:12.5px}
+  .loading-bar{width:210px;height:5px;background:rgba(255,255,255,.16);border-radius:5px;overflow:hidden;margin-top:6px}
+  .loading-bar span{display:block;height:100%;width:40%;background:#0075C9;border-radius:5px;animation:loadbar 1.15s ease-in-out infinite}
+  @keyframes loadbar{0%{transform:translateX(-120%)}100%{transform:translateX(330%)}}
   .login-card{background:#fff;border-radius:16px;padding:30px 28px;width:100%;max-width:360px;box-shadow:0 20px 60px rgba(0,0,0,.3);text-align:center}
   .login-logo{margin-bottom:6px}
   .login-logo svg{display:block;margin:0 auto}
@@ -259,6 +268,23 @@
     <button class="login-link" onclick="doReset()">¿Olvidaste tu contraseña?</button>
   </div>
   <div class="login-foot">Acceso restringido a personal autorizado</div>
+</div>
+
+<!-- ====== Animación de carga (al iniciar la aplicación) ====== -->
+<div id="loadingScreen" class="loading-screen" style="display:none">
+  <svg class="loading-orbit" viewBox="0 0 200 200" width="156" height="156" xmlns="http://www.w3.org/2000/svg" aria-label="Cargando">
+    <g class="orbit-spin">
+      <ellipse cx="100" cy="100" rx="82" ry="42" fill="none" stroke="#8dc6e8" stroke-width="3"/>
+      <circle cx="177" cy="114" r="7" fill="#fd4a5c"/>
+      <circle cx="23" cy="86" r="7" fill="#fd4a5c"/>
+      <circle cx="128" cy="61" r="7" fill="#fd4a5c"/>
+    </g>
+    <circle cx="100" cy="100" r="34" fill="#0075C9"/>
+    <text x="100" y="113" text-anchor="middle" font-size="36" font-weight="700" fill="#ffffff" font-family="-apple-system,Segoe UI,Roboto,Arial,sans-serif">G</text>
+  </svg>
+  <div class="loading-text">Iniciando ORBIT…</div>
+  <div class="loading-sub">Cargando la aplicación, por favor espera</div>
+  <div class="loading-bar"><span></span></div>
 </div>
 
 <header class="topbar">
@@ -1082,7 +1108,7 @@ async function doLogin(){
   if(!email||!pass){loginMsg('Ingresa tu correo y contraseña');return;}
   if(!window.FB||!window.FB.signIn){loginMsg('Conexión no disponible. Abre la app por https.');return;}
   loginMsg('');loginBusy(true);
-  try{await window.FB.signIn(email,pass);}        // onAuthStateChanged se encarga del resto
+  try{await window.FB.signIn(email,pass);showLoading();}   // onAuthStateChanged se encarga del resto
   catch(e){loginMsg(mapAuthError(e));}
   finally{loginBusy(false);}
 }
@@ -1094,9 +1120,11 @@ async function doReset(){
   catch(e){loginMsg(mapAuthError(e));}
 }
 function logout(){if(currentUser)logEvent('Sesión cerrada','');if(window.FB&&window.FB.signOut)window.FB.signOut();}
-function showLogin(){const s=document.getElementById('loginScreen');if(s)s.style.display='flex';
+function showLoading(){const s=document.getElementById('loadingScreen');if(s)s.style.display='flex';}
+function hideLoading(){const s=document.getElementById('loadingScreen');if(s)s.style.display='none';}
+function showLogin(){hideLoading();const s=document.getElementById('loginScreen');if(s)s.style.display='flex';
   const p=document.getElementById('login_pass');if(p)p.value='';}
-function showApp(){const s=document.getElementById('loginScreen');if(s)s.style.display='none';}
+function showApp(){const s=document.getElementById('loginScreen');if(s)s.style.display='none';hideLoading();}
 function refreshAuthUI(){
   const chip=document.getElementById('userChip');const lo=document.getElementById('logoutBtn');
   if(currentUser){
@@ -3365,10 +3393,20 @@ function quitarFirmaAsistente(i){syncActaFromDOM();syncAsisFromDOM();syncTareasF
 /* ---- Tareas ---- */
 function autoGrow(el){el.style.height='auto';el.style.height=Math.min(240,el.scrollHeight+2)+'px';}
 function todayISO(){return new Date().toISOString().slice(0,10);}
-function tareaEstadoBadge(t){
+// El estado de la tarea se determina comparando su vencimiento con la FECHA DE LA REUNIÓN del acta
+// (no con la fecha actual). Si el acta no tiene fecha de reunión, se usa la fecha de hoy como respaldo.
+function tareaVencida(t,refFecha){
+  if(!t||t.estado==='cerrada')return false;
+  const ref=refFecha||todayISO();
+  return !!(t.fechaVencimiento && t.fechaVencimiento<ref);
+}
+function tareaEstadoLbl(t,refFecha){
+  if(t.estado==='cerrada')return 'Cerrada';
+  return tareaVencida(t,refFecha)?'Vencida':'Pendiente';
+}
+function tareaEstadoBadge(t,refFecha){
   if(t.estado==='cerrada')return '<span class="badge badge-verde">Cerrada</span>';
-  const venc=t.fechaVencimiento && t.fechaVencimiento<todayISO();
-  return venc?'<span class="badge badge-rojo">Vencida</span>':'<span class="badge badge-amarillo">Pendiente</span>';
+  return tareaVencida(t,refFecha)?'<span class="badge badge-rojo">Vencida</span>':'<span class="badge badge-amarillo">Pendiente</span>';
 }
 function tareasRowsHTML(a){
   const ts=a.tareas||[];
@@ -3377,7 +3415,7 @@ function tareasRowsHTML(a){
     <td style="white-space:pre-wrap;vertical-align:top;font-weight:600">${esc(t.tarea||'')}</td>
     <td style="vertical-align:top">${esc(t.responsable||'—')}</td>
     <td style="vertical-align:top;white-space:nowrap">${esc(t.fechaVencimiento||'—')}</td>
-    <td style="vertical-align:top">${tareaEstadoBadge(t)}</td>
+    <td style="vertical-align:top">${tareaEstadoBadge(t,a.fechaReunion)}</td>
     <td style="white-space:pre-wrap;vertical-align:top;color:var(--muted)">${esc(t.observaciones||'')}</td>
     <td style="text-align:right;vertical-align:top;white-space:nowrap"><button class="ed" title="Editar" onclick="editarTareaModal(${i})">✎</button> <button class="btn danger sm" title="Eliminar" onclick="quitarTareaActa(${i})">✕</button></td>
   </tr>`).join('');
@@ -3572,7 +3610,7 @@ function construirDocx(JSZip,a){
   body+=tbl([aHead].concat(aRows.length?aRows:[row([cell(runP('Sin asistentes',{size:10,color:'888888'}),{span:5,w:9972})])]),AW);
   body+=runP('TAREAS / COMPROMISOS',{bold:true,size:10,color:'13335C',spacing:80});
   const tHead=row([hcell('Tarea',TW[0]),hcell('Responsable',TW[1]),hcell('Vence',TW[2]),hcell('Estado',TW[3]),hcell('Observaciones',TW[4])]);
-  const tRows=(a.tareas||[]).map(t=>{const cerr=t.estado==='cerrada',venc=!cerr&&t.fechaVencimiento&&t.fechaVencimiento<todayISO();
+  const tRows=(a.tareas||[]).map(t=>{const cerr=t.estado==='cerrada',venc=tareaVencida(t,a.fechaReunion);
     const lbl=cerr?'Cerrada':(venc?'Vencida':'Pendiente'),col=cerr?'0A7D4D':(venc?'B3261E':'9A6700');
     return row([cell(runP(t.tarea||'',{size:10}),{w:TW[0]}),cell(runP(t.responsable||'',{size:10}),{w:TW[1]}),cell(runP(t.fechaVencimiento||'\u2014',{size:10}),{w:TW[2]}),cell(runP(lbl,{size:10,bold:true,color:col}),{w:TW[3]}),cell(runP(t.observaciones||'',{size:10}),{w:TW[4]})]);
   });
@@ -3669,7 +3707,7 @@ function construirPDFActa(JsPDF,a){
     doc.setFont('helvetica','bold');doc.setFontSize(9);doc.setTextColor(27,37,51);
     const tt=doc.splitTextToSize('• '+(t.tarea||'(sin descripci\u00f3n)'),CW);doc.text(tt,M,y+3);y+=tt.length*4.5+1;
     doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(100,112,130);
-    doc.text(`Responsable: ${t.responsable||'—'}  ·  Vence: ${t.fechaVencimiento||'—'}  ·  Estado: ${t.estado==='cerrada'?'Cerrada':'Pendiente'}`,M,y+2);y+=4;
+    doc.text(`Responsable: ${t.responsable||'—'}  ·  Vence: ${t.fechaVencimiento||'—'}  ·  Estado: ${tareaEstadoLbl(t,a.fechaReunion)}`,M,y+2);y+=4;
     if(t.observaciones){const ln=doc.splitTextToSize('Obs.: '+t.observaciones,CW);ensure(ln.length*4+2);doc.text(ln,M,y+2);y+=ln.length*4+1;}
     y+=3;
   });
@@ -3699,6 +3737,7 @@ function abrirDeepLink(){
 }
 window.__onAuth = async function(fbUser){
   if(fbUser){
+    showLoading();   // muestra la animación mientras se inicia/carga la aplicación
     if(!appLoaded){
       try{
         setSyncState('sync');
@@ -3708,7 +3747,7 @@ window.__onAuth = async function(fbUser){
         appLoaded=true;
         setSyncState('ok');
       }catch(e){
-        console.error('boot',e);setSyncState('err');
+        console.error('boot',e);setSyncState('err');hideLoading();
         toast('Error al cargar desde la nube. Revisa la conexión y las reglas de Firestore.');
         return;
       }
