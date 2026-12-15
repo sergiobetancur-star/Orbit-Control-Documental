@@ -70,6 +70,15 @@
 
   .module-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;gap:12px;flex-wrap:wrap}
   .module-head h1{font-size:20px;margin:0;font-weight:700;letter-spacing:-.2px;color:var(--brand)}
+  /* Indicadores / monitores de Aprobaciones */
+  .appr-kpis{display:flex;gap:12px;flex-wrap:wrap;margin:2px 0 16px}
+  .kpi{flex:1 1 170px;min-width:150px;background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--c,#1d4ed8);border-radius:10px;padding:12px 15px;cursor:pointer;transition:box-shadow .15s,transform .05s;display:flex;align-items:center;gap:13px;user-select:none}
+  .kpi:hover{box-shadow:0 4px 14px rgba(0,0,0,.09);transform:translateY(-1px)}
+  .kpi:active{transform:translateY(0)}
+  .kpi.active{box-shadow:0 0 0 2px var(--c,#1d4ed8) inset,0 4px 14px rgba(0,0,0,.08)}
+  .kpi .kpi-ic{font-size:22px;line-height:1}
+  .kpi .kpi-num{font-size:26px;font-weight:800;color:var(--c,#1d4ed8);line-height:1}
+  .kpi .kpi-lbl{font-size:12.5px;color:var(--muted);font-weight:600;margin-top:3px}
   .module-head p{margin:2px 0 0;color:var(--muted);font-size:13px}
   .head-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 
@@ -384,20 +393,41 @@
         <input type="checkbox" id="apprSoloMias" onchange="renderAprobaciones()"> Solo mis pendientes
       </label>
     </div>
-    <div class="note">Cada documento muestra la acción disponible según su estado actual: elaborar → revisar → aprobar. También puede rechazar para devolverlo al paso anterior.</div>
-    <div class="card">
+
+    <!-- Indicadores / monitores de pendientes por aprobar -->
+    <div class="appr-kpis" id="apprIndicators"></div>
+    <div id="apprHint" class="empty" style="padding:28px 16px">Selecciona un indicador para ver los pendientes por aprobar.</div>
+
+    <div class="note" id="apprNote">Cada documento muestra la acción disponible según su estado actual: elaborar → revisar → aprobar. También puede rechazar para devolverlo al paso anterior.</div>
+    <div class="card" id="apprCardDocs">
       <table>
         <thead><tr><th>Código</th><th>Nombre</th><th>Versión</th><th>Tipo</th><th>Proceso</th><th>Estado</th><th style="text-align:right">Acción</th></tr></thead>
         <tbody id="tbodyAppr"></tbody>
       </table>
     </div>
-    <div class="card" style="margin-top:16px">
+    <div class="card" id="apprCardActas" style="margin-top:16px">
       <h3 style="margin:0 0 4px">Actas pendientes de firma</h3>
       <p style="margin:0 0 12px;color:var(--muted);font-size:13px">Actas de reunión que requieren tu aprobación (firma).</p>
       <table>
         <thead><tr><th style="width:90px"># Acta</th><th>Comité</th><th>Fecha reunión</th><th>Estado</th><th style="text-align:right">Acción</th></tr></thead>
         <tbody id="tbodyApprActas"></tbody>
       </table>
+    </div>
+
+    <!-- Submódulo: Seguimiento de aprobaciones (solo administradores) -->
+    <div class="card" id="apprCardSeg" style="margin-top:16px;display:none">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+        <div>
+          <h3 style="margin:0 0 4px">Seguimiento de aprobaciones</h3>
+          <p style="margin:0;color:var(--muted);font-size:13px">Pendientes por aprobar de cada usuario. Puedes enviarles un recordatorio por correo con el detalle y el enlace para aprobar.</p>
+        </div>
+        <button class="btn primary sm" onclick="enviarRecordatoriosTodos()">✉ Enviar recordatorio a todos</button>
+      </div>
+      <input id="apprSegBuscar" placeholder="Buscar usuario…" oninput="renderApprSeg()" style="width:100%;max-width:300px;padding:8px 11px;border:1px solid var(--border-strong);border-radius:8px;margin-bottom:12px">
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>Usuario</th><th style="text-align:center">Documentos</th><th style="text-align:center">Formatos</th><th style="text-align:center">Actas</th><th style="text-align:center">Total</th><th style="text-align:right">Acción</th></tr></thead>
+        <tbody id="tbodyApprSeg"></tbody>
+      </table></div>
     </div>
   </section>
 
@@ -1820,12 +1850,9 @@ function renderRegistros(){renderLista('registro');}
    APROBACIONES
    ============================================================ */
 function respDelPaso(d){return d.estado==='elaboracion'?d.responsableElaborar:d.estado==='revision'?d.responsableRevisar:d.estado==='aprobacion'?d.responsableAprobar:'';}
-function renderApprActas(soloMias){
+function renderApprActasList(items,soloMias){
   const tb=document.getElementById('tbodyApprActas');if(!tb)return;
-  let items=(db.actas||[]).filter(a=>(a.estado||actaEstadoCalc(a))==='poraprobar');
-  if(soloMias&&currentUser){
-    items=items.filter(a=>(a.asistentes||[]).some(x=>x.userId===currentUser.id&&!(x.firma&&x.firma.fecha)));
-  }
+  items=(items||[]).slice();
   items.sort((a,b)=>String(b.fechaReunion||'').localeCompare(String(a.fechaReunion||'')));
   if(!items.length){tb.innerHTML=`<tr><td colspan="5"><div class="empty">${soloMias?'No tienes actas pendientes de tu firma.':'No hay actas por aprobar.'}</div></td></tr>`;return;}
   tb.innerHTML=items.map(a=>{
@@ -1856,6 +1883,22 @@ function firmarActaDesdeAprobaciones(actaId){
     toast('Aprobación registrada');
   },{comentario:true});
 }
+let apprFiltro='';   // '' (ninguno) | 'documento' | 'registro' | 'acta'
+function setApprFiltro(f){apprFiltro=(apprFiltro===f?'':f);renderAprobaciones();}
+function pendientePorAprobar(d){return d.estado!=='vigente'&&d.estado!=='publicado'&&d.estado!=='obsoleto';}
+function renderApprIndicators(nDoc,nReg,nAct,nSeg){
+  const cont=document.getElementById('apprIndicators');if(!cont)return;
+  const card=(key,ic,lbl,n,color)=>`<div class="kpi ${apprFiltro===key?'active':''}" style="--c:${color}" onclick="setApprFiltro('${key}')" title="Ver ${esc(lbl.toLowerCase())}">
+      <span class="kpi-ic">${ic}</span>
+      <div><div class="kpi-num">${n}</div><div class="kpi-lbl">${lbl}</div></div>
+    </div>`;
+  let html=
+    card('documento','📄','Documentos por aprobar',nDoc,'#1d4ed8')+
+    card('registro','🗂️','Formatos por aprobar',nReg,'#0a7d4d')+
+    card('acta','📝','Actas por firmar',nAct,'#b26a00');
+  if(esAdmin())html+=card('seguimiento','👥','Usuarios con pendientes',nSeg,'#7c3aed');
+  cont.innerHTML=html;
+}
 function renderAprobaciones(){
   const tbody=document.getElementById('tbodyAppr');
   const chk=document.getElementById('apprSoloMias');
@@ -1863,28 +1906,148 @@ function renderAprobaciones(){
   // Los administradores ven todo; los demás solo lo suyo (toggle forzado)
   if(chk){chk.disabled=!admin; if(!admin)chk.checked=true;}
   const soloMias = chk ? chk.checked : !admin;
-  renderApprActas(soloMias);
-  let items=[
-    ...db.documentos.map(d=>({...d,_tipo:'documento'})),
-    ...db.registros.map(d=>({...d,_tipo:'registro'})),
-  ].filter(d=>d.estado!=='vigente'&&d.estado!=='publicado'&&d.estado!=='obsoleto');
-  if(soloMias && currentUser){
-    items=items.filter(d=>respDelPaso(d)===currentUser.id);
+  // Bases pendientes, respetando "solo mis pendientes"
+  const mio=d=>!soloMias||!currentUser||respDelPaso(d)===currentUser.id;
+  const docs=db.documentos.filter(pendientePorAprobar).filter(mio).map(d=>({...d,_tipo:'documento'}));
+  const regs=db.registros.filter(pendientePorAprobar).filter(mio).map(d=>({...d,_tipo:'registro'}));
+  const actasPend=(db.actas||[]).filter(a=>(a.estado||actaEstadoCalc(a))==='poraprobar')
+    .filter(a=>!soloMias||!currentUser||(a.asistentes||[]).some(x=>x.userId===currentUser.id&&!(x.firma&&x.firma.fecha)));
+  // Nº de usuarios con pendientes (para el indicador de seguimiento, solo admin)
+  const nSeg=admin?db.config.usuarios.filter(u=>{const p=pendientesDeUsuario(u);return p.docs.length+p.actas.length>0;}).length:0;
+  // Indicadores
+  renderApprIndicators(docs.length,regs.length,actasPend.length,nSeg);
+  // Un no-administrador nunca puede quedar en la vista de seguimiento
+  if(apprFiltro==='seguimiento'&&!admin)apprFiltro='';
+  // Las listas permanecen ocultas hasta seleccionar un indicador
+  const showDocs=apprFiltro==='documento'||apprFiltro==='registro';
+  const showActas=apprFiltro==='acta';
+  const showSeg=apprFiltro==='seguimiento';
+  const cardDocs=document.getElementById('apprCardDocs'), cardActas=document.getElementById('apprCardActas'), cardSeg=document.getElementById('apprCardSeg');
+  const note=document.getElementById('apprNote'), hint=document.getElementById('apprHint');
+  if(cardDocs)cardDocs.style.display=showDocs?'':'none';
+  if(cardActas)cardActas.style.display=showActas?'':'none';
+  if(cardSeg)cardSeg.style.display=showSeg?'':'none';
+  if(note)note.style.display=showDocs?'':'none';
+  if(hint)hint.style.display=apprFiltro?'none':'block';
+  if(showSeg)renderApprSeg();
+  // Lista de documentos / formatos (según filtro)
+  if(showDocs){
+    let items = apprFiltro==='documento'?docs : apprFiltro==='registro'?regs : docs.concat(regs);
+    if(!items.length){
+      tbody.innerHTML=`<tr><td colspan="7"><div class="empty"><div class="big">Nada pendiente</div>${soloMias?'No tienes pendientes de tu firma.':'Todo está al día.'}</div></td></tr>`;
+    }else{
+      tbody.innerHTML=items.map(d=>`
+        <tr>
+          <td><a href="javascript:void(0)" onclick="abrirFicha('${d._tipo}','${d.id}')" class="codecell" title="Ver ficha" style="text-decoration:none;cursor:pointer">${esc(d.codigo||'—')}</a></td>
+          <td>${d.link?`<a href="${esc(d.link)}" target="_blank" rel="noopener" title="Abrir documento original" style="color:var(--brand);font-weight:600;text-decoration:none">${esc(d.nombre||'(sin nombre)')} ↗</a>`:`<span title="Sin link al original">${esc(d.nombre||'(sin nombre)')}</span>`}</td>
+          <td>v${esc(d.version||'1')}</td>
+          <td>${d._tipo==='documento'?'Documento':'Formato'}</td>
+          <td>${esc(nombreProceso(d.proceso)||'—')}</td>
+          <td>${badge(d.estado)}</td>
+          <td style="text-align:right"><div class="appr-actions" style="justify-content:flex-end">${apprButtons(d)}</div></td>
+        </tr>`).join('');
+    }
   }
-  if(!items.length){
-    tbody.innerHTML=`<tr><td colspan="7"><div class="empty"><div class="big">Nada pendiente</div>${soloMias?'No tienes documentos pendientes de tu firma.':'Todos los documentos están vigentes.'}</div></td></tr>`;
-    return;
+  // Lista de actas pendientes de firma
+  if(showActas)renderApprActasList(actasPend,soloMias);
+}
+/* ============================================================
+   SEGUIMIENTO DE APROBACIONES (solo administradores)
+   ============================================================ */
+function pendientesDeUsuario(u){
+  const docs=[...db.documentos.map(d=>({...d,_tipo:'documento'})),...db.registros.map(d=>({...d,_tipo:'registro'}))]
+    .filter(pendientePorAprobar).filter(d=>respDelPaso(d)===u.id);
+  const actas=(db.actas||[]).filter(a=>(a.estado||actaEstadoCalc(a))==='poraprobar')
+    .filter(a=>(a.asistentes||[]).some(x=>x.userId===u.id&&!(x.firma&&x.firma.fecha)));
+  return {docs,actas};
+}
+function rolPendiente(d){return d.estado==='elaboracion'?'elaborar':d.estado==='revision'?'revisar':d.estado==='aprobacion'?'aprobar':'';}
+let apprSegExpand={};
+function toggleSegDetalle(uid){apprSegExpand[uid]=!apprSegExpand[uid];renderApprSeg();}
+function renderApprSeg(){
+  const tb=document.getElementById('tbodyApprSeg');if(!tb)return;
+  const q=((document.getElementById('apprSegBuscar')||{}).value||'').toLowerCase().trim();
+  let users=db.config.usuarios.map(u=>{const p=pendientesDeUsuario(u);return {u,docs:p.docs,actas:p.actas,total:p.docs.length+p.actas.length};}).filter(x=>x.total>0);
+  if(q)users=users.filter(x=>(x.u.nombre||'').toLowerCase().includes(q)||(x.u.correo||'').toLowerCase().includes(q));
+  users.sort((a,b)=>b.total-a.total||(a.u.nombre||'').localeCompare(b.u.nombre||''));
+  if(!users.length){tb.innerHTML='<tr><td colspan="6"><div class="empty">No hay usuarios con pendientes por aprobar.</div></td></tr>';return;}
+  tb.innerHTML=users.map(x=>{
+    const nDoc=x.docs.filter(d=>d._tipo==='documento').length, nReg=x.docs.filter(d=>d._tipo==='registro').length;
+    const sinCorreo=!x.u.correo;
+    let fila=`<tr>
+      <td><strong>${esc(x.u.nombre||'')}</strong>${x.u.correo?`<div style="color:var(--muted-2);font-size:11px">${esc(x.u.correo)}</div>`:'<div style="color:var(--danger);font-size:11px">sin correo</div>'}</td>
+      <td style="text-align:center">${nDoc||'—'}</td>
+      <td style="text-align:center">${nReg||'—'}</td>
+      <td style="text-align:center">${x.actas.length||'—'}</td>
+      <td style="text-align:center"><span class="badge badge-amarillo">${x.total}</span></td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn sm" onclick="toggleSegDetalle('${x.u.id}')">${apprSegExpand[x.u.id]?'Ocultar':'Ver detalle'}</button>
+        <button class="btn ok sm" ${sinCorreo?'disabled title="Sin correo registrado"':''} onclick="enviarRecordatorio('${x.u.id}')">✉ Recordatorio</button>
+      </td></tr>`;
+    if(apprSegExpand[x.u.id]){
+      let det='';
+      x.docs.forEach(d=>det+=`<div style="padding:2px 0">• <strong>${esc(d.codigo||'—')}</strong> v${esc(d.version||'1')} — ${esc(d.nombre||'')} <span style="color:var(--muted-2)">(${d._tipo==='documento'?'Documento':'Formato'} · ${rolPendiente(d)})</span></div>`);
+      x.actas.forEach(a=>det+=`<div style="padding:2px 0">• <strong>Acta ${esc(a.numero||'—')}</strong> — ${esc(comiteNombre(a.comiteId)||'')} <span style="color:var(--muted-2)">(firma · ${esc(a.fechaReunion||'')})</span></div>`);
+      fila+=`<tr><td colspan="6" style="background:var(--brand-50);font-size:12.5px;padding:10px 14px">${det||'—'}</td></tr>`;
+    }
+    return fila;
+  }).join('');
+}
+function cuerpoRecordatorio(u,docs,actas){
+  const enlace=deepLink();
+  let lines=[];
+  if(docs.length){
+    lines.push('Documentos y formatos pendientes de su aprobación:');
+    docs.forEach(d=>lines.push(`  • ${d.codigo||'—'} v${d.version||'1'} — ${d.nombre||''} (${rolPendiente(d)})`));
   }
-  tbody.innerHTML=items.map(d=>`
-    <tr>
-      <td><a href="javascript:void(0)" onclick="abrirFicha('${d._tipo}','${d.id}')" class="codecell" title="Ver ficha" style="text-decoration:none;cursor:pointer">${esc(d.codigo||'—')}</a></td>
-      <td>${d.link?`<a href="${esc(d.link)}" target="_blank" rel="noopener" title="Abrir documento original" style="color:var(--brand);font-weight:600;text-decoration:none">${esc(d.nombre||'(sin nombre)')} ↗</a>`:`<span title="Sin link al original">${esc(d.nombre||'(sin nombre)')}</span>`}</td>
-      <td>v${esc(d.version||'1')}</td>
-      <td>${d._tipo==='documento'?'Documento':'Formato'}</td>
-      <td>${esc(nombreProceso(d.proceso)||'—')}</td>
-      <td>${badge(d.estado)}</td>
-      <td style="text-align:right"><div class="appr-actions" style="justify-content:flex-end">${apprButtons(d)}</div></td>
-    </tr>`).join('');
+  if(actas.length){
+    if(lines.length)lines.push('');
+    lines.push('Actas pendientes de su firma:');
+    actas.forEach(a=>lines.push(`  • Acta ${a.numero||'—'} — ${comiteNombre(a.comiteId)||''} (${a.fechaReunion||''})`));
+  }
+  return `Estimado(a) ${u.nombre},
+
+Usted tiene ${docs.length+actas.length} pendiente(s) por aprobar en el Control Documental de Gilmedica S.A.S.:
+
+${lines.join('\n')}
+
+Ingrese a la sección de Aprobaciones para registrar su aprobación:
+${enlace}
+
+Gracias,
+Sistema de Gestión de Calidad · Gilmedica S.A.S.`;
+}
+function enviarRecordatorio(userId){
+  const u=getUser(userId);if(!u){toast('Usuario no encontrado');return;}
+  if(!u.correo){toast('Ese usuario no tiene correo registrado');return;}
+  const p=pendientesDeUsuario(u);
+  if(!p.docs.length&&!p.actas.length){toast('Ese usuario no tiene pendientes');return;}
+  const asunto=`Recordatorio: tiene ${p.docs.length+p.actas.length} pendiente(s) por aprobar`;
+  const cuerpo=cuerpoRecordatorio(u,p.docs,p.actas);
+  mailCtx={para:u.correo,asunto,cuerpo,enlace:deepLink(),nombreResp:u.nombre,rol:'recordatorio de pendientes',d:{codigo:'(varios)',nombre:u.nombre,version:''},tipo:'recordatorio',id:u.id};
+  document.getElementById('mailBody').innerHTML=`
+    <div class="field"><label>Para</label><input value="${esc(u.correo)}" readonly style="width:100%;padding:8px 11px;border:1px solid var(--border-strong);border-radius:8px"></div>
+    <div class="field" style="margin-top:10px"><label>Asunto</label><input value="${esc(asunto)}" readonly style="width:100%;padding:8px 11px;border:1px solid var(--border-strong);border-radius:8px"></div>
+    <div class="field" style="margin-top:10px"><label>Mensaje</label><textarea readonly style="width:100%;min-height:210px;padding:8px 11px;border:1px solid var(--border-strong);border-radius:8px">${esc(cuerpo)}</textarea></div>`;
+  document.getElementById('mailtoLink').href=`mailto:${encodeURIComponent(u.correo)}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+  const sendBtn=document.getElementById('emailSendBtn');if(sendBtn)sendBtn.style.display=emailjsConfigurado()?'':'none';
+  document.getElementById('overlayMail').classList.add('open');
+}
+function enviarRecordatoriosTodos(){
+  const lista=db.config.usuarios.map(u=>({u,p:pendientesDeUsuario(u)})).filter(x=>(x.p.docs.length+x.p.actas.length)>0 && x.u.correo);
+  const sinCorreo=db.config.usuarios.filter(u=>{const p=pendientesDeUsuario(u);return (p.docs.length+p.actas.length)>0 && !u.correo;}).length;
+  if(!lista.length){toast('No hay usuarios con pendientes y correo registrado');return;}
+  if(!emailjsConfigurado()){toast('Para enviar a todos, configura EmailJS en Datos maestros. Usa «✉ Recordatorio» individual mientras tanto.');return;}
+  pedirConfirmacion('Enviar recordatorios',`Se enviará un correo a ${lista.length} usuario(s) con pendientes.${sinCorreo?`\n\n(${sinCorreo} usuario(s) con pendientes no tienen correo y se omitirán.)`:''}`,()=>{
+    let ok=0,fail=0,i=0;
+    const next=()=>{
+      if(i>=lista.length){toast(`Recordatorios enviados: ${ok}${fail?` · fallidos: ${fail}`:''}`);logEvent('Envió recordatorios de aprobación',`${ok} enviado(s)${fail?`, ${fail} fallido(s)`:''}`);return;}
+      const it=lista[i++];const cuerpo=cuerpoRecordatorio(it.u,it.p.docs,it.p.actas);
+      const params={to_email:it.u.correo,to_name:it.u.nombre,subject:`Recordatorio: tiene ${it.p.docs.length+it.p.actas.length} pendiente(s) por aprobar`,message:cuerpo,enlace:deepLink(),codigo:'(varios)',nombre:it.u.nombre,version:'',rol:'recordatorio de pendientes',from_name:currentUser?currentUser.nombre:'Control Documental'};
+      window.emailjs.send(window.EMAILJS.serviceId,window.EMAILJS.templateId,params).then(()=>{ok++;incMailCount();}).catch(()=>{fail++;}).finally(next);
+    };
+    toast('Enviando recordatorios…');next();
+  },'Enviar');
 }
 function apprButtons(d){
   const t=d._tipo;const id=d.id;
